@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "nilabh.draw",
+  "name": "Draw",
+  "version": "1.0.0",
+  "author": "Nilabh-code",
+  "description": "Fullscreen annotation layer: draw pen strokes, arrows and boxes over anything on screen. Super+Shift+D toggles, 1/2/3 pick tool, V color, C clear, Esc keeps strokes and releases the mouse",
+  "kinds": ["overlay"],
+  "keepLoaded": true,
+  "entryPoints": { "overlay": "Draw.qml" }
+}

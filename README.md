@@ -1,41 +1,65 @@
 # Notch
 
 A top-center prompt pill for [Omarchy](https://omarchy.org) (Hyprland + the
-Quickshell shell). Two modes, one pill:
+Quickshell shell). One pill, the whole loop:
 
 - **Input mode** — summon it with a hotkey anywhere, type a prompt, hit Enter.
-  The prompt is delivered straight into your most recent OpenCode session
-  through the OpenCode API, so you never change windows to command your agent.
-- **Output bubble mode** — any process (an agent, a script) can pop a one-line
-  bubble on screen to answer you quickly:
-  `omarchy-shell notch show "some answer"`. It hides itself after a few
-  seconds, never steals the keyboard, and never blocks clicks.
+  The prompt is delivered straight into an OpenCode session through the
+  OpenCode API, so you never change windows to command your agent.
+- **Session picker** — `Tab` cycles which session receives the prompt
+  (the `◈` label shows the current target).
+- **Prompt history** — `↑` / `↓` recall previous prompts (stored locally).
+- **Rich output bubbles** — anything can pop a wrapped, scrollable answer
+  card with a copy button (`omarchy-shell notch show "long text"`); short
+  one-liners still auto-hide after a few seconds.
+- **Settings** — `Ctrl + S` inside the pill: accent color, pill width, top
+  margin, opacity. Persisted to `~/.config/omarchy/notch-state/`.
 
 | input | typing | output bubble |
 |---|---|---|
 | ![input](docs/input.png) | ![typing](docs/typing.png) | ![bubble](docs/bubble.png) |
 
+## Companion: Draw
+
+`draw/` is a second, optional plugin: a fullscreen annotation layer so you can
+draw pens strokes, arrows and boxes over *anything* on your screen — like the
+boxes and arrows in a screenshot you are explaining to someone.
+
+| keys | action |
+|---|---|
+| `Super + Shift + D` | toggle draw mode |
+| `1` / `2` / `3` | pen / arrow / rectangle |
+| `V` | cycle stroke color |
+| `C` | clear all strokes |
+| `Esc` | keep strokes on screen, release the mouse |
+
+While draw mode is off the layer is fully transparent and click-through, so
+annotations just sit on the desktop without blocking anything.
+
 ## Install
 
-1. Copy this folder to your user plugins:
+1. Copy the plugin folders to your user plugins:
 
    ```sh
-   cp -r . ~/.config/omarchy/plugins/nilabh.notch
+   cp -r . ~/.config/omarchy/plugins/nilabh.notch        # this repo is the notch
+   cp -r draw ~/.config/omarchy/plugins/nilabh.draw      # optional companion
    ```
 
-2. Enable it so the shell mounts it:
+2. Enable them so the shell mounts them:
 
    ```sh
    omarchy plugin enable nilabh.notch
+   omarchy plugin enable nilabh.draw
    ```
 
-3. Bind a hotkey in `~/.config/hypr/bindings.lua`:
+3. Bind hotkeys in `~/.config/hypr/bindings.lua`:
 
    ```lua
    o.bind("SUPER + N", "Notch", "omarchy-shell notch toggle")
+   o.bind("SUPER + SHIFT + D", "Draw", "omarchy-shell draw toggle")
    ```
 
-4. Reload Hyprland (`hyprctl reload`). The shell picks the overlay up on the
+4. Reload Hyprland (`hyprctl reload`). The shell picks the overlays up on the
    next `omarchy restart shell` if it was already running.
 
 ## Usage
@@ -45,12 +69,16 @@ Quickshell shell). Two modes, one pill:
 | summon / dismiss | `Super + N` (or `omarchy-shell notch toggle`) |
 | send prompt | type, then **Enter** |
 | newline in prompt | **Shift + Enter** |
+| cycle target session | **Tab** |
+| recall previous prompt | **↑ / ↓** |
+| settings | **Ctrl + S** |
 | dismiss without sending | **Esc**, or click outside |
-| pop a one-line bubble | `omarchy-shell notch show "<text>"` |
+| pop an answer bubble | `omarchy-shell notch show "<text>"` |
 | hide a bubble early | `omarchy-shell notch hide` |
 
-Input delivery targets the most recently updated OpenCode session in `$HOME`,
-so the pill always follows the conversation you are actually in.
+Input delivery targets the session you pick with `Tab`; with no sessions
+detected it falls back to the most recently updated OpenCode session in
+`$HOME`.
 
 ## IPC surface
 
@@ -58,8 +86,12 @@ so the pill always follows the conversation you are actually in.
 omarchy-shell notch toggle   # show/hide the input pill
 omarchy-shell notch open     # show the input pill
 omarchy-shell notch close    # hide whatever is showing
-omarchy-shell notch show "text"   # pop a one-line output bubble
+omarchy-shell notch show "text"   # pop an output bubble (rich if multiline)
 omarchy-shell notch hide     # hide the bubble early
+
+omarchy-shell draw toggle    # toggle the annotation layer
+omarchy-shell draw clear     # wipe all strokes
+omarchy-shell draw hide      # hide the layer entirely
 ```
 
 ## Optional: let your coding agent pop bubbles
@@ -74,8 +106,8 @@ case "show_bubble": {
 }
 ```
 
-Then short factual answers can appear on screen as bubbles instead of lines of
-chat.
+Then answers can appear on screen as bubbles — one line, or a rich card for
+multi-line text — instead of lines of chat.
 
 ## Requirements
 

@@ -7,57 +7,154 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Notch — a top-center prompt pill summoned with a hotkey. Type a prompt,
-// press Enter, and it is delivered to the most recent OpenCode session in
-// this directory through `opencode api`, without changing windows.
-// Escape (or a click outside) closes it.
+// Notch v2 — top-center prompt pill summoned with a hotkey.
+//  • Enter delivers the prompt to a chosen OpenCode session (Tab cycles sessions)
+//  • ↑/↓ recall previous prompts (history kept in history.jsonl)
+//  • Ctrl+S opens theme/size settings (persisted in settings.json)
+//  • Multi-line output bubbles (rich mode) with a copy button; one-liners
+//    still auto-hide. Escape closes anything.
 Item {
   id: root
 
+  // State lives outside the plugin dir: the shell hot-reloads plugins when
+  // files inside them change, which would reset the notch mid-use.
+  property string stateDir: Quickshell.env("HOME") + "/.config/omarchy/notch-state"
+  property string cfgPath: stateDir + "/settings.json"
+  property string histPath: stateDir + "/history.jsonl"
+
+  // ---- settings (persisted) ----
+  property string accentHex: "#2dd4a7"
+  property color accent: accentHex
+  property real widthScale: 1.0
+  property int topMargin: 44
+  property real surfaceOpacity: 0.94
+  property bool settingsOpen: false
+
+  // ---- pill state ----
   property bool opened: false
   property string prompt: ""
   property string statusText: ""
   property bool sending: false
 
-  // Read-only output-bubble mode: a one-liner pops up top-center and hides
-  // itself. Never steals the keyboard, never blocks clicks.
+  // ---- history ----
+  property var hist: []
+  property int histIdx: -1
+
+  // ---- sessions ----
+  property var sessions: []
+  property int sessionIdx: 0
+
+  // ---- output bubble ----
   property bool outputMode: false
+  property bool richOutput: false
   property string outputText: ""
+  property bool copiedFlash: false
 
   Timer {
     id: hideTimer
     interval: 5000
     onTriggered: root.close()
   }
+  Timer {
+    id: richTimer
+    interval: 30000
+    onTriggered: root.close()
+  }
 
-  // ---- menu palette tokens, like the other overlays ----
   readonly property color background: Commons.Color.menu.background
   readonly property color foreground: Commons.Color.menu.text
   readonly property color border: Commons.Color.menu.border
   readonly property var borderSpec: Border.surfaceSpec("menu", "border", border, Math.max(1, Style.space(2)))
   readonly property int cornerRadius: Style.cornerRadius
 
+  function shQuote(s) {
+    return "'" + String(s).replace(/'/g, "'\\''") + "'"
+  }
+
+  // ---- persistence ----
+  Process {
+    id: cfgLoadProc
+    command: ["sh", "-c", "cat '" + root.cfgPath + "' 2>/dev/null"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try {
+          var d = JSON.parse(text)
+          if (d && d.accent) root.accentHex = d.accent
+          if (d && d.width) root.widthScale = d.width
+          if (d && d.top) root.topMargin = d.top
+          if (d && d.opacity) root.surfaceOpacity = d.opacity
+        } catch (e) {}
+      }
+    }
+  }
+
+  Process {
+    id: histLoadProc
+    command: ["sh", "-c", "cat '" + root.histPath + "' 2>/dev/null"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var lines = text.split("\n")
+        var out = []
+        for (var i = 0; i < lines.length; i++) {
+          if (!lines[i].trim()) continue
+          try { out.push(JSON.parse(lines[i])) } catch (e) {}
+        }
+        root.hist = out
+      }
+    }
+  }
+
+  Process {
+    id: writeProc
+    property string cmd: ""
+    command: ["sh", "-c", cmd]
+  }
+
+  function saveSettings() {
+    var obj = { accent: root.accentHex, width: root.widthScale, top: root.topMargin, opacity: root.surfaceOpacity }
+    writeProc.cmd = "mkdir -p " + root.shQuote(root.stateDir) + " && printf '%s' " + root.shQuote(JSON.stringify(obj)) + " > " + root.shQuote(root.cfgPath)
+    writeProc.running = true
+  }
+
+  function pushHistory(text) {
+    writeProc.cmd = "mkdir -p " + root.shQuote(root.stateDir) + " && printf '%s\\n' " + root.shQuote(JSON.stringify(text)) + " >> " + root.shQuote(root.histPath)
+    writeProc.running = true
+    var next = root.hist.concat([text])
+    if (next.length > 50) next = next.slice(-50)
+    root.hist = next
+  }
+
+  // ---- lifecycle ----
   function open(payloadJson) {
     root.prompt = ""
     root.statusText = ""
     root.sending = false
     root.outputMode = false
+    root.richOutput = false
+    root.settingsOpen = false
+    root.histIdx = -1
+    root.sessionIdx = 0
     hideTimer.stop()
+    richTimer.stop()
     root.opened = true
+    listProc.running = true
     Qt.callLater(function() { input.forceActiveFocus() })
   }
 
-  // Pop a one-line bubble showing `text`; hides after a few seconds.
   function show(text) {
     root.outputText = String(text || "")
+    var rich = root.outputText.indexOf("\n") !== -1 || root.outputText.length > 70
+    root.richOutput = rich
     root.outputMode = true
     root.statusText = ""
     root.opened = true
-    hideTimer.restart()
+    if (rich) richTimer.restart()
+    else hideTimer.restart()
   }
 
   function hide() {
     hideTimer.stop()
+    richTimer.stop()
     root.close()
   }
 
@@ -83,10 +180,47 @@ Item {
     }
     root.sending = true
     root.statusText = ""
-    resolveProc.running = true
+    root.pushHistory(root.prompt)
+    if (root.sessions.length > 0) {
+      var s = root.sessions[Math.min(root.sessionIdx, root.sessions.length - 1)]
+      submitTo(s.id)
+    } else {
+      resolveProc.running = true
+    }
   }
 
-  // ---- delivery: latest session in $HOME, then POST the prompt ----
+  function submitTo(sid) {
+    submitProc.sid = sid
+    submitProc.payload = JSON.stringify({ text: root.prompt })
+    submitProc.running = true
+  }
+
+  // ---- delivery ----
+  Process {
+    id: listProc
+    command: ["opencode", "api", "get", "/api/session"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try {
+          var list = JSON.parse(text)
+          if (!Array.isArray(list)) list = list.data || []
+          var home = Quickshell.env("HOME")
+          var out = []
+          for (var i = 0; i < list.length; i++) {
+            var s = list[i]
+            if (!s || !s.location) continue
+            var t = (s.time && s.time.updated) ? s.time.updated : 0
+            out.push({ id: s.id, dir: s.location.directory === home ? "home" : s.location.directory, t: t })
+          }
+          out.sort(function(a, b) { return b.t - a.t })
+          root.sessions = out.slice(0, 8)
+        } catch (e) {
+          root.sessions = []
+        }
+      }
+    }
+  }
+
   Process {
     id: resolveProc
     command: ["opencode", "api", "get", "/api/session"]
@@ -107,9 +241,7 @@ Item {
             root.fail("no OpenCode session found")
             return
           }
-          submitProc.sid = best.id
-          submitProc.payload = JSON.stringify({ text: root.prompt })
-          submitProc.running = true
+          root.submitTo(best.id)
         } catch (e) {
           root.fail("could not read OpenCode sessions")
         }
@@ -133,8 +265,19 @@ Item {
     function toggle(): void { root.toggle() }
     function open(): void { root.open("{}") }
     function close(): void { root.close() }
-    function show(text): void { root.show(text) }
+    function show(msg: string): void { root.show(msg) }
     function hide(): void { root.hide() }
+  }
+
+  Component.onCompleted: {
+    cfgLoadProc.running = true
+    histLoadProc.running = true
+  }
+
+  function sessionLabel(): string {
+    if (root.sessions.length === 0) return "latest"
+    var s = root.sessions[Math.min(root.sessionIdx, root.sessions.length - 1)]
+    return s.dir.length > 14 ? "…" + s.dir.slice(-13) : s.dir
   }
 
   OverlayWindow {
@@ -143,98 +286,318 @@ Item {
     shownKeyboardFocus: root.outputMode ? WlrKeyboardFocus.None : WlrKeyboardFocus.Exclusive
     WlrLayershell.namespace: "nilabh-notch"
 
-    // In input mode, clicking outside the pill closes it. In output mode
-    // the surface must let clicks and keys through to whatever is below.
     MouseArea {
       anchors.fill: parent
-      enabled: !root.outputMode
+      enabled: !root.outputMode && !root.settingsOpen
       onClicked: root.close()
     }
 
-    // ---- the pill ----
-    Item {
-      id: pill
+    ColumnLayout {
       anchors.top: parent.top
       anchors.horizontalCenter: parent.horizontalCenter
-      anchors.topMargin: Style.space(44)
-      width: Math.min(Style.space(780), parent.width - Style.space(40))
-      height: Style.space(54)
+      anchors.topMargin: Style.space(root.topMargin)
+      opacity: root.outputMode ? 1.0 : root.surfaceOpacity
+      spacing: Style.space(8)
+      width: Math.min(Style.space(820), parent.width - Style.space(40)) * root.widthScale
 
+      // ---- the pill ----
+      Item {
+        id: pill
+        Layout.fillWidth: true
+        Layout.preferredHeight: Style.space(54)
+        visible: !root.outputMode
+
+        BorderSurface {
+          anchors.fill: parent
+          radius: height / 2
+          color: root.background
+          borderSpec: root.borderSpec
+
+          RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: Style.space(20)
+            anchors.rightMargin: Style.space(20)
+            spacing: Style.space(12)
+
+            Text {
+              textFormat: Text.PlainText
+              text: "\ue900"
+              color: root.accent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.title
+            }
+
+            Item {
+              Layout.fillWidth: true
+              Layout.fillHeight: true
+              Layout.topMargin: Style.space(6)
+              Layout.bottomMargin: Style.space(6)
+
+              Text {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: input.text === ""
+                textFormat: Text.PlainText
+                text: root.sending ? "sending…" : "Ask anything — Enter sends, Esc closes"
+                color: Util.alpha(root.foreground, 0.4)
+                font.family: Style.font.family
+                font.pixelSize: Style.font.subtitle
+              }
+
+              TextInput {
+                id: input
+                anchors.fill: parent
+                verticalAlignment: TextInput.AlignVCenter
+                color: root.foreground
+                selectionColor: root.accent
+                selectedTextColor: Commons.Color.menu.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.subtitle
+                selectByMouse: true
+                clip: true
+                text: root.prompt
+                onTextChanged: root.prompt = text
+                Keys.onReturnPressed: function(event) {
+                  if (!(event.modifiers & Qt.ShiftModifier)) {
+                    root.submit()
+                    event.accepted = true
+                  }
+                }
+                Keys.onEnterPressed: function(event) {
+                  if (!(event.modifiers & Qt.ShiftModifier)) {
+                    root.submit()
+                    event.accepted = true
+                  }
+                }
+                Keys.onEscapePressed: function(event) {
+                  root.close()
+                  event.accepted = true
+                }
+                Keys.onTabPressed: function(event) {
+                  root.sessionIdx = (root.sessionIdx + 1) % Math.max(1, root.sessions.length)
+                  root.statusText = ""
+                  event.accepted = true
+                }
+                Keys.onUpPressed: function(event) {
+                  if (root.hist.length === 0) { event.accepted = true; return }
+                  root.histIdx = root.histIdx <= 0 ? root.hist.length - 1 : root.histIdx - 1
+                  input.text = root.hist[root.histIdx]
+                  event.accepted = true
+                }
+                Keys.onDownPressed: function(event) {
+                  if (root.hist.length === 0) { event.accepted = true; return }
+                  if (root.histIdx <= 0) {
+                    root.histIdx = -1
+                    input.text = ""
+                  } else {
+                    root.histIdx -= 1
+                    input.text = root.hist[root.histIdx]
+                  }
+                  event.accepted = true
+                }
+                Keys.onShortcutOverride: function(event) {
+                  if ((event.modifiers & Qt.ControlModifier) && (event.key === Qt.Key_S || event.key === Qt.Key_s)) {
+                    root.settingsOpen = true
+                    event.accepted = true
+                  }
+                }
+              }
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              text: "◈ " + root.sessionLabel()
+              color: Util.alpha(root.accent, 0.8)
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+          }
+        }
+      }
+
+      // ---- settings card ----
       BorderSurface {
-        anchors.fill: parent
+        Layout.fillWidth: true
+        Layout.preferredHeight: settingsCol.implicitHeight + Style.space(24)
+        visible: root.settingsOpen && !root.outputMode
+        radius: root.cornerRadius
+        color: root.background
+        borderSpec: root.borderSpec
+
+        ColumnLayout {
+          id: settingsCol
+          anchors.fill: parent
+          anchors.margins: Style.space(12)
+          spacing: Style.space(10)
+
+          Text {
+            textFormat: Text.PlainText
+            text: "notch settings"
+            color: root.accent
+            font.family: Style.font.family
+            font.pixelSize: Style.font.subtitle
+            font.bold: true
+          }
+
+          RowLayout {
+            spacing: Style.space(10)
+            Text {
+              textFormat: Text.PlainText
+              text: "accent"
+              color: root.foreground
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+            Repeater {
+              model: ["#2dd4a7", "#60a5fa", "#f472b6", "#f59e0b"]
+              delegate: Rectangle {
+                width: 18
+                height: 18
+                radius: 9
+                color: modelData
+                border.width: root.accentHex === modelData ? 2 : 0
+                border.color: Commons.Color.menu.text
+                MouseArea {
+                  anchors.fill: parent
+                  onClicked: {
+                    root.accentHex = modelData
+                    root.saveSettings()
+                  }
+                }
+              }
+            }
+            Item { Layout.fillWidth: true }
+            Text {
+              textFormat: Text.PlainText
+              text: "width"
+              color: root.foreground
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+            Text {
+              textFormat: Text.PlainText
+              text: "−"
+              color: root.accent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.subtitle
+              MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                  root.widthScale = Math.max(0.7, root.widthScale - 0.1)
+                  root.saveSettings()
+                }
+              }
+            }
+            Text {
+              textFormat: Text.PlainText
+              text: "+"
+              color: root.accent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.subtitle
+              MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                  root.widthScale = Math.min(1.6, root.widthScale + 0.1)
+                  root.saveSettings()
+                }
+              }
+            }
+          }
+
+          RowLayout {
+            spacing: Style.space(10)
+            Text {
+              textFormat: Text.PlainText
+              text: "top"
+              color: root.foreground
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+            Text {
+              textFormat: Text.PlainText
+              text: "−"
+              color: root.accent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.subtitle
+              MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                  root.topMargin = Math.max(8, root.topMargin - 8)
+                  root.saveSettings()
+                }
+              }
+            }
+            Text {
+              textFormat: Text.PlainText
+              text: "+"
+              color: root.accent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.subtitle
+              MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                  root.topMargin = Math.min(200, root.topMargin + 8)
+                  root.saveSettings()
+                }
+              }
+            }
+            Item { Layout.fillWidth: true }
+            Text {
+              textFormat: Text.PlainText
+              text: "opacity"
+              color: root.foreground
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+            Text {
+              textFormat: Text.PlainText
+              text: "−"
+              color: root.accent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.subtitle
+              MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                  root.surfaceOpacity = Math.max(0.5, root.surfaceOpacity - 0.05)
+                  root.saveSettings()
+                }
+              }
+            }
+            Text {
+              textFormat: Text.PlainText
+              text: "+"
+              color: root.accent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.subtitle
+              MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                  root.surfaceOpacity = Math.min(1.0, root.surfaceOpacity + 0.05)
+                  root.saveSettings()
+                }
+              }
+            }
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            text: "Tab cycles session · ↑/↓ history · saved automatically"
+            color: Util.alpha(root.foreground, 0.5)
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+          }
+        }
+      }
+
+      // ---- one-line output bubble ----
+      BorderSurface {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Style.space(54)
+        visible: root.outputMode && !root.richOutput
         radius: height / 2
         color: root.background
         borderSpec: root.borderSpec
 
         RowLayout {
-          visible: !root.outputMode
-          anchors.fill: parent
-          anchors.leftMargin: Style.space(20)
-          anchors.rightMargin: Style.space(20)
-          spacing: Style.space(12)
-
-          Text {
-            textFormat: Text.PlainText
-            text: "\ue900"
-            color: Commons.Color.accent
-            font.family: Style.font.family
-            font.pixelSize: Style.font.title
-          }
-
-          Item {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.topMargin: Style.space(6)
-            Layout.bottomMargin: Style.space(6)
-
-            // Placeholder drawn by hand: this Qt's TextInput has none.
-            Text {
-              anchors.verticalCenter: parent.verticalCenter
-              visible: input.text === ""
-              textFormat: Text.PlainText
-              text: root.sending ? "sending…" : "Ask anything — Enter sends, Esc closes"
-              color: Util.alpha(root.foreground, 0.4)
-              font.family: Style.font.family
-              font.pixelSize: Style.font.subtitle
-            }
-
-            TextInput {
-              id: input
-              anchors.fill: parent
-              verticalAlignment: TextInput.AlignVCenter
-              color: root.foreground
-              selectionColor: Commons.Color.accent
-              selectedTextColor: Commons.Color.menu.text
-              font.family: Style.font.family
-              font.pixelSize: Style.font.subtitle
-              selectByMouse: true
-              clip: true
-              text: root.prompt
-              onTextChanged: root.prompt = text
-              // Plain Enter submits, Shift+Enter stays a newline, Escape closes.
-              Keys.onReturnPressed: function(event) {
-                if (!(event.modifiers & Qt.ShiftModifier)) {
-                  root.submit()
-                  event.accepted = true
-                }
-              }
-              Keys.onEnterPressed: function(event) {
-                if (!(event.modifiers & Qt.ShiftModifier)) {
-                  root.submit()
-                  event.accepted = true
-                }
-              }
-              Keys.onEscapePressed: function(event) {
-                root.close()
-                event.accepted = true
-              }
-            }
-          }
-        }
-
-        // Output bubble: same pill, read-only one-liner.
-        RowLayout {
-          visible: root.outputMode
           anchors.fill: parent
           anchors.leftMargin: Style.space(20)
           anchors.rightMargin: Style.space(20)
@@ -243,7 +606,7 @@ Item {
           Text {
             textFormat: Text.PlainText
             text: "⚡"
-            color: Commons.Color.accent
+            color: root.accent
             font.family: Style.font.family
             font.pixelSize: Style.font.title
           }
@@ -260,13 +623,87 @@ Item {
           }
         }
       }
+
+      // ---- rich output card ----
+      BorderSurface {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.min(480, richText.implicitHeight + Style.space(56))
+        visible: root.outputMode && root.richOutput
+        radius: root.cornerRadius
+        color: root.background
+        borderSpec: root.borderSpec
+
+        ColumnLayout {
+          anchors.fill: parent
+          anchors.margins: Style.space(14)
+          spacing: Style.space(8)
+
+          RowLayout {
+            Layout.fillWidth: true
+            Text {
+              textFormat: Text.PlainText
+              text: "⚡ answer"
+              color: root.accent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.subtitle
+              font.bold: true
+            }
+            Item { Layout.fillWidth: true }
+            Text {
+              textFormat: Text.PlainText
+              text: root.copiedFlash ? "copied ✓" : "⧉ copy"
+              color: root.copiedFlash ? root.accent : Util.alpha(root.foreground, 0.7)
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+              MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                  Quickshell.clipboardText = root.outputText
+                  root.copiedFlash = true
+                  copyFlashTimer.restart()
+                }
+              }
+            }
+            Text {
+              textFormat: Text.PlainText
+              text: "✕"
+              color: Util.alpha(root.foreground, 0.7)
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+              MouseArea {
+                anchors.fill: parent
+                onClicked: root.close()
+              }
+            }
+          }
+
+          Flickable {
+            id: richFlick
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            contentHeight: richText.implicitHeight
+            clip: true
+
+            Text {
+              id: richText
+              width: richFlick.width
+              textFormat: Text.PlainText
+              text: root.outputText
+              color: root.foreground
+              font.family: Style.font.family
+              font.pixelSize: Style.font.subtitle
+              wrapMode: Text.Wrap
+            }
+          }
+        }
+      }
     }
 
-    // ---- status line under the pill ----
+    // ---- status line under the stack ----
     Text {
-      anchors.top: pill.bottom
+      anchors.top: parent.top
       anchors.horizontalCenter: parent.horizontalCenter
-      anchors.topMargin: Style.space(8)
+      anchors.topMargin: Style.space(root.topMargin) + Style.space(64)
       visible: root.statusText !== ""
       textFormat: Text.PlainText
       text: root.statusText
@@ -274,5 +711,11 @@ Item {
       font.family: Style.font.family
       font.pixelSize: Style.font.caption
     }
+  }
+
+  Timer {
+    id: copyFlashTimer
+    interval: 1500
+    onTriggered: root.copiedFlash = false
   }
 }
