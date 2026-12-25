@@ -20,7 +20,6 @@ Item {
   // files inside them change, which would reset the notch mid-use.
   property string stateDir: Quickshell.env("HOME") + "/.config/omarchy/notch-state"
   property string cfgPath: stateDir + "/settings.json"
-  property string histPath: stateDir + "/history.jsonl"
 
   // ---- settings (persisted) ----
   property string accentHex: "#2dd4a7"
@@ -35,10 +34,6 @@ Item {
   property string prompt: ""
   property string statusText: ""
   property bool sending: false
-
-  // ---- history ----
-  property var hist: []
-  property int histIdx: -1
 
   // ---- sessions ----
   property var sessions: []
@@ -89,22 +84,6 @@ Item {
   }
 
   Process {
-    id: histLoadProc
-    command: ["sh", "-c", "cat '" + root.histPath + "' 2>/dev/null"]
-    stdout: StdioCollector {
-      onStreamFinished: {
-        var lines = text.split("\n")
-        var out = []
-        for (var i = 0; i < lines.length; i++) {
-          if (!lines[i].trim()) continue
-          try { out.push(JSON.parse(lines[i])) } catch (e) {}
-        }
-        root.hist = out
-      }
-    }
-  }
-
-  Process {
     id: writeProc
     property string cmd: ""
     command: ["sh", "-c", cmd]
@@ -116,14 +95,6 @@ Item {
     writeProc.running = true
   }
 
-  function pushHistory(text) {
-    writeProc.cmd = "mkdir -p " + root.shQuote(root.stateDir) + " && printf '%s\\n' " + root.shQuote(JSON.stringify(text)) + " >> " + root.shQuote(root.histPath)
-    writeProc.running = true
-    var next = root.hist.concat([text])
-    if (next.length > 50) next = next.slice(-50)
-    root.hist = next
-  }
-
   // ---- lifecycle ----
   function open(payloadJson) {
     root.prompt = ""
@@ -132,7 +103,6 @@ Item {
     root.outputMode = false
     root.richOutput = false
     root.settingsOpen = false
-    root.histIdx = -1
     root.sessionIdx = 0
     hideTimer.stop()
     richTimer.stop()
@@ -180,7 +150,6 @@ Item {
     }
     root.sending = true
     root.statusText = ""
-    root.pushHistory(root.prompt)
     if (root.sessions.length > 0) {
       var s = root.sessions[Math.min(root.sessionIdx, root.sessions.length - 1)]
       submitTo(s.id)
@@ -271,7 +240,6 @@ Item {
 
   Component.onCompleted: {
     cfgLoadProc.running = true
-    histLoadProc.running = true
   }
 
   function sessionLabel(): string {
@@ -375,23 +343,6 @@ Item {
                 Keys.onTabPressed: function(event) {
                   root.sessionIdx = (root.sessionIdx + 1) % Math.max(1, root.sessions.length)
                   root.statusText = ""
-                  event.accepted = true
-                }
-                Keys.onUpPressed: function(event) {
-                  if (root.hist.length === 0) { event.accepted = true; return }
-                  root.histIdx = root.histIdx <= 0 ? root.hist.length - 1 : root.histIdx - 1
-                  input.text = root.hist[root.histIdx]
-                  event.accepted = true
-                }
-                Keys.onDownPressed: function(event) {
-                  if (root.hist.length === 0) { event.accepted = true; return }
-                  if (root.histIdx <= 0) {
-                    root.histIdx = -1
-                    input.text = ""
-                  } else {
-                    root.histIdx -= 1
-                    input.text = root.hist[root.histIdx]
-                  }
                   event.accepted = true
                 }
                 Keys.onShortcutOverride: function(event) {
@@ -580,7 +531,7 @@ Item {
 
           Text {
             textFormat: Text.PlainText
-            text: "Tab cycles session · ↑/↓ history · saved automatically"
+            text: "Tab cycles session · saved automatically"
             color: Util.alpha(root.foreground, 0.5)
             font.family: Style.font.family
             font.pixelSize: Style.font.caption

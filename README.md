@@ -8,7 +8,6 @@ Quickshell shell). One pill, the whole loop:
   OpenCode API, so you never change windows to command your agent.
 - **Session picker** — `Tab` cycles which session receives the prompt
   (the `◈` label shows the current target).
-- **Prompt history** — `↑` / `↓` recall previous prompts (stored locally).
 - **Rich output bubbles** — anything can pop a wrapped, scrollable answer
   card with a copy button (`omarchy-shell notch show "long text"`); short
   one-liners still auto-hide after a few seconds.
@@ -70,7 +69,6 @@ annotations just sit on the desktop without blocking anything.
 | send prompt | type, then **Enter** |
 | newline in prompt | **Shift + Enter** |
 | cycle target session | **Tab** |
-| recall previous prompt | **↑ / ↓** |
 | settings | **Ctrl + S** |
 | dismiss without sending | **Esc**, or click outside |
 | pop an answer bubble | `omarchy-shell notch show "<text>"` |
