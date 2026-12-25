@@ -26,10 +26,16 @@ Item {
     if (!root.shown) {
       root.shown = true
       root.capturing = true
+      Qt.callLater(function() {
+        keyCatcher.forceActiveFocus()
+        canvas.requestPaint()
+      })
     } else {
-      root.capturing = !root.capturing
+      // Hide the surface so nothing below is blocked. Strokes stay in memory
+      // and reappear on the next toggle; C wipes them.
+      root.shown = false
+      root.capturing = false
     }
-    if (root.capturing) Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
 
   function clear() {
@@ -150,7 +156,11 @@ Item {
           root.drawColor = root.colors[root.colorIdx]
           event.accepted = true
         }
-        else if (event.key === Qt.Key_Escape) { root.capturing = false; event.accepted = true }
+        else if (event.key === Qt.Key_Escape) {
+          root.shown = false
+          root.capturing = false
+          event.accepted = true
+        }
       }
     }
 
@@ -170,7 +180,7 @@ Item {
         id: hintText
         anchors.centerIn: parent
         textFormat: Text.PlainText
-        text: "1 pen · 2 arrow · 3 rect · V color · C clear · Esc keep & exit"
+        text: "1 pen · 2 arrow · 3 rect · V color · C clear · Esc hide (kept)"
         color: root.drawColor
         font.family: "JetBrains Mono"
         font.pixelSize: 13
