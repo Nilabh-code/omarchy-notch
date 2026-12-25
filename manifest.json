@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "nilabh.notch",
+  "name": "Notch",
+  "version": "1.0.0",
+  "author": "Nilabh-code",
+  "description": "Top-center prompt pill: type a prompt and it goes straight to your latest OpenCode session, without changing windows",
+  "kinds": ["overlay"],
+  "keepLoaded": true,
+  "entryPoints": { "overlay": "Notch.qml" }
+}
