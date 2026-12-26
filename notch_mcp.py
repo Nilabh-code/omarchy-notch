@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""MCP server for the Omarchy Notch (+ Draw companion).
+
+Exposes the omarchy-shell IPC as tools so an agent can pop answer bubbles,
+summon/dismiss the prompt pill, and toggle draw mode.
+
+Run:  .venv/bin/python notch_mcp.py   (stdio transport)
+"""
+import os
+import shutil
+import subprocess
+
+from mcp.server.fastmcp import FastMCP
+
+# The gateway may spawn us without the desktop env; omarchy-shell needs both.
+os.environ.setdefault("OMARCHY_PATH", "/usr/share/omarchy")
+if not os.environ.get("WAYLAND_DISPLAY"):
+    # omarchy-shell recovers the display from the wayland socket itself,
+    # but give it the runtime dir hint anyway.
+    os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+
+OMARCHY_SHELL = shutil.which("omarchy-shell") or "/usr/sbin/omarchy-shell"
+
+mcp = FastMCP("notch")
+
+
+def _ipc(target: str, method: str, *args: str) -> str:
+    cmd = [OMARCHY_SHELL, target, method, *args]
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=10, check=False
+        )
+    except FileNotFoundError:
+        return "error: omarchy-shell not found"
+    except subprocess.TimeoutExpired:
+        return "error: IPC call timed out (shell not running?)"
+    out = (proc.stdout or "").strip()
+    err = (proc.stderr or "").strip()
+    if proc.returncode != 0:
+        return f"error (rc={proc.returncode}): {err or out or 'unknown'}"
+    return out or err or "ok"
+
+
+@mcp.tool()
+def notch_show(text: str) -> str:
+    """Pop a rich answer bubble at the top-center of the screen (Omarchy notch).
+
+    Use this to show the user a finished answer, status, or any long text
+    without stealing focus. Short one-liners auto-hide after a few seconds.
+    """
+    return _ipc("notch", "show", text)
+
+
+@mcp.tool()
+def notch_hide() -> str:
+    """Hide the current notch bubble early."""
+    return _ipc("notch", "hide")
+
+
+@mcp.tool()
+def notch_toggle() -> str:
+    """Summon or dismiss the notch prompt pill (the input overlay)."""
+    return _ipc("notch", "toggle")
+
+
+@mcp.tool()
+def draw_toggle() -> str:
+    """Toggle fullscreen draw/annotation mode (pens, arrows, boxes)."""
+    return _ipc("draw", "toggle")
+
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")
