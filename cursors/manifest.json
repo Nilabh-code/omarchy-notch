@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "nilabh.cursors",
+  "name": "Virtual Cursors",
+  "version": "1.0.0",
+  "author": "Nilabh-code",
+  "description": "Per-agent virtual cursors: each agent gets its own named, colored pointer on screen so parallel bots never share one cursor. Purely visual overlay, never blocks input.",
+  "kinds": ["overlay"],
+  "keepLoaded": true,
+  "entryPoints": { "overlay": "Cursors.qml" }
+}

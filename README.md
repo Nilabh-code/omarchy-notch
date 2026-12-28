@@ -35,6 +35,23 @@ boxes and arrows in a screenshot you are explaining to someone.
 While draw mode is off the layer is fully transparent and click-through, so
 annotations just sit on the desktop without blocking anything.
 
+## Companion: Virtual Cursors
+
+`cursors/` is a third optional plugin: one named, colored pointer per agent,
+so parallel bots (a Blender bot and a food bot, say) never fight over the one
+real mouse. Each agent initializes its cursor (`cursor_init` over the
+[desktop-control MCP](https://github.com/Nilabh-code/desktop-control)), moves
+it visually with `cursor_move`, and clicks/types through its own slot while a
+device lock serializes real gestures. The overlay is paint-only and never
+blocks input.
+
+```sh
+omarchy-shell cursors add <name> <color> <x> <y>
+omarchy-shell cursors move <name> <x> <y>
+omarchy-shell cursors remove <name>
+omarchy-shell cursors clear
+```
+
 ## Install
 
 1. Copy the plugin folders to your user plugins:
@@ -42,6 +59,7 @@ annotations just sit on the desktop without blocking anything.
    ```sh
    cp -r . ~/.config/omarchy/plugins/nilabh.notch        # this repo is the notch
    cp -r draw ~/.config/omarchy/plugins/nilabh.draw      # optional companion
+   cp -r cursors ~/.config/omarchy/plugins/nilabh.cursors # optional companion
    ```
 
 2. Enable them so the shell mounts them:
@@ -49,6 +67,7 @@ annotations just sit on the desktop without blocking anything.
    ```sh
    omarchy plugin enable nilabh.notch
    omarchy plugin enable nilabh.draw
+   omarchy plugin enable nilabh.cursors
    ```
 
 3. Bind hotkeys in `~/.config/hypr/bindings.lua`:
