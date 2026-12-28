@@ -6,6 +6,9 @@ Quickshell shell). One pill, the whole loop:
 - **Input mode** — summon it with a hotkey anywhere, type a prompt, hit Enter.
   The prompt is delivered straight into an OpenCode session through the
   OpenCode API, so you never change windows to command your agent.
+- **Agent routing** — prefix any prompt with `hey <agent>` to run it through
+  a different AI instead (Hermes and its profiles, Claude, Codex); a bare
+  `hey <agent>` pins that agent for every following prompt. See below.
 - **Session picker** — `Tab` cycles which session receives the prompt
   (the `◈` label shows the current target).
 - **Rich output bubbles** — anything can pop a wrapped, scrollable answer
@@ -17,6 +20,37 @@ Quickshell shell). One pill, the whole loop:
 | input | typing | output bubble |
 |---|---|---|
 | ![input](docs/input.png) | ![typing](docs/typing.png) | ![bubble](docs/bubble.png) |
+
+## Agent routing — `hey <agent>`
+
+The router lives in `bin/notch-agent.py` (install it anywhere on your `PATH`
+as `notch-agent`; the QML looks for it at `~/.local/bin/notch-agent`). Any
+prompt starting with `hey` is handed to it instead of the OpenCode session:
+
+| you type | what happens |
+|---|---|
+| `hey hermes <prompt>` | runs `hermes chat` (default profile) |
+| `hey orchestrator <prompt>` | runs the `orchestrator` Hermes profile |
+| `hey design 3d bot <prompt>` | runs the `design3d` Hermes profile (suffixes like `bot`/`agent`/`ai` are stripped; spaces in profile names are fine) |
+| `hey claude <prompt>` | runs `claude -p` |
+| `hey codex <prompt>` | runs `codex exec` |
+| `hey opencode <prompt>` | hands the prompt to the OpenCode session (the normal flow) |
+| `hey <agent>` (nothing else) | **pins** that agent — every following prompt goes to it until you pin another (or `hey opencode`) |
+
+The pinned agent shows up as the green label on the pill's right side while
+sending; answers appear as the usual notch bubbles (one-liners auto-hide,
+multi-line answers stay as a card with a copy button). Unknown agents are
+rejected with a hint, never guess-routed.
+
+```sh
+# router CLI (also usable standalone)
+notch-agent "hey hermes what is 2+2?"     # -> answer on stdout
+notch-agent "hey design3d"                # -> pins the profile, 📌 on stdout
+```
+
+Exit codes: `0` success (stdout = answer/confirmation), `1` error
+(⚠ message), `3` opencode handoff (stdout = the extracted prompt — the QML
+delivers that to the session instead).
 
 ## Companion: Draw
 

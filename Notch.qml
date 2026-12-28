@@ -9,6 +9,10 @@ import qs.Ui
 
 // Notch v2 — top-center prompt pill summoned with a hotkey.
 //  • Enter delivers the prompt to a chosen OpenCode session (Tab cycles sessions)
+//  • "hey <agent> <prompt>" routes to another AI: hey hermes / hey claude /
+//    hey codex / hey opencode / any Hermes profile (hey orchestrator,
+//    hey design 3d bot, …). A bare "hey <agent>" pins it (sticky); the pill
+//    label shows the active router. Routing runs via ~/.local/bin/notch-agent.
 //  • ↑/↓ recall previous prompts (history kept in history.jsonl)
 //  • Ctrl+S opens theme/size settings (persisted in settings.json)
 //  • Multi-line output bubbles (rich mode) with a copy button; one-liners
@@ -38,6 +42,11 @@ Item {
   // ---- sessions ----
   property var sessions: []
   property int sessionIdx: 0
+
+  // ---- agent router (hey <target> …) ----
+  property string agentTarget: ""           // sticky target, "" = OpenCode flow
+  property string agentOut: ""
+  readonly property string agentScript: Quickshell.env("HOME") + "/.local/bin/notch-agent"
 
   // ---- output bubble ----
   property bool outputMode: false
@@ -144,8 +153,29 @@ Item {
 
   function submit() {
     if (root.sending) return
-    if (!root.prompt.trim()) {
+    var raw = root.prompt.trim()
+    if (!raw) {
       root.close()
+      return
+    }
+    // "hey <agent> …" — hand the whole line to the router script
+    if (/^hey[\s,]+/i.test(raw)) {
+      root.sending = true
+      root.statusText = "routing…"
+      root.agentOut = ""
+      agentProc.prompt = raw
+      agentProc.explicitTarget = ""
+      agentProc.running = true
+      return
+    }
+    // sticky agent target pinned with a bare "hey <agent>"
+    if (root.agentTarget !== "" && root.agentTarget !== "opencode") {
+      root.sending = true
+      root.statusText = "hey " + root.agentTarget + " is working…"
+      root.agentOut = ""
+      agentProc.prompt = raw
+      agentProc.explicitTarget = root.agentTarget
+      agentProc.running = true
       return
     }
     root.sending = true
@@ -155,6 +185,62 @@ Item {
       submitTo(s.id)
     } else {
       resolveProc.running = true
+    }
+  }
+
+  // ---- agent router delivery ----
+  Process {
+    id: agentProc
+    property string prompt: ""
+    property string explicitTarget: ""
+    command: agentProc.explicitTarget !== ""
+      ? [root.agentScript, "--target", agentProc.explicitTarget, agentProc.prompt]
+      : [root.agentScript, agentProc.prompt]
+    stdout: StdioCollector {
+      onStreamFinished: root.agentOut = text
+    }
+    onExited: function(code) {
+      if (code === 3) {
+        // OpenCode handoff: stdout carries the extracted prompt
+        root.agentTarget = ""
+        root.sending = false
+        root.statusText = ""
+        if (root.agentOut.trim() === "") {
+          root.fail("router lost the prompt — try again")
+          return
+        }
+        root.prompt = root.agentOut
+        if (root.sessions.length > 0) {
+          var s = root.sessions[Math.min(root.sessionIdx, root.sessions.length - 1)]
+          submitTo(s.id)
+        } else {
+          resolveProc.running = true
+        }
+        return
+      }
+      root.sending = false
+      root.statusText = ""
+      var out = root.agentOut.trim()
+      if (code === 0 && out !== "") {
+        root.show(out)
+        stickyLoadProc.running = true // refresh sticky label from router state
+      } else if (code === 0) {
+        root.fail("empty response from agent")
+      } else {
+        root.fail(out !== "" ? out.slice(0, 140) : "agent failed (exit " + code + ")")
+      }
+      root.agentOut = ""
+    }
+  }
+
+  Process {
+    id: stickyLoadProc
+    command: ["cat", root.stateDir + "/last-target"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var t = text.trim()
+        if (t !== "") root.agentTarget = t
+      }
     }
   }
 
@@ -243,6 +329,8 @@ Item {
   }
 
   function sessionLabel(): string {
+    if (root.agentTarget !== "" && root.agentTarget !== "opencode")
+      return "hey " + root.agentTarget
     if (root.sessions.length === 0) return "latest"
     var s = root.sessions[Math.min(root.sessionIdx, root.sessions.length - 1)]
     return s.dir.length > 14 ? "…" + s.dir.slice(-13) : s.dir
@@ -305,7 +393,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: input.text === ""
                 textFormat: Text.PlainText
-                text: root.sending ? "sending…" : "Ask anything — Enter sends, Esc closes"
+                text: root.sending ? "sending…" : "Ask anything — Enter sends · 'hey hermes …' routes · Esc closes"
                 color: Util.alpha(root.foreground, 0.4)
                 font.family: Style.font.family
                 font.pixelSize: Style.font.subtitle
@@ -531,7 +619,7 @@ Item {
 
           Text {
             textFormat: Text.PlainText
-            text: "Tab cycles session · saved automatically"
+            text: "Tab cycles session · 'hey <agent> …' routes · saved automatically"
             color: Util.alpha(root.foreground, 0.5)
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
