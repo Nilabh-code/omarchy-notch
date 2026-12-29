@@ -14,6 +14,20 @@ Quickshell shell). One pill, the whole loop:
 - **Rich output bubbles** — anything can pop a wrapped, scrollable answer
   card with a copy button (`omarchy-shell notch show "long text"`); short
   one-liners still auto-hide after a few seconds.
+- **Live progress cards** — `omarchy-shell notch progress "…"` shows a card
+  that stays on screen and refreshes in place while a long job runs;
+  `notch done "…"` replaces it with the final result.
+- **Clickable question cards** — `omarchy-shell notch ask "approve this?"
+  '[{"label":"approve","cmd":"…"},{"label":"deny","cmd":"…"}]'` pops a card
+  with up to 3 action buttons; clicking one runs its shell command.
+- **Bubble history** — every bubble you receive is logged to
+  `~/.config/omarchy/notch-state/history.jsonl`; `Ctrl + H` (or
+  `omarchy-shell notch history`) opens the last 30, click an entry to re-show
+  it.
+- **Voice dictation** — the 🎤 button in the pill starts/stops Superwhisper;
+  with auto-paste on, your words commit straight into the input.
+- **Job notifier** — `notch-done "label" -- cmd …` runs a long command and
+  pops a ✅/❌ bubble with the duration when it finishes.
 - **Settings** — `Ctrl + S` inside the pill: accent color, pill width, top
   margin, opacity. Persisted to `~/.config/omarchy/notch-state/`.
 
@@ -140,11 +154,27 @@ omarchy-shell notch open     # show the input pill
 omarchy-shell notch close    # hide whatever is showing
 omarchy-shell notch show "text"   # pop an output bubble (rich if multiline)
 omarchy-shell notch hide     # hide the bubble early
+omarchy-shell notch progress "text"   # live progress card (stays open, refresh in place)
+omarchy-shell notch done "text"       # replace the progress card with the result
+omarchy-shell notch ask "question" '[{"label":"approve","cmd":"shell cmd"}]'   # clickable buttons
+omarchy-shell notch history  # open the bubble history view
 
 omarchy-shell draw toggle    # toggle the annotation layer
 omarchy-shell draw clear     # wipe all strokes
 omarchy-shell draw hide      # hide the layer entirely
 ```
+
+## Job notifier: `notch-done`
+
+`bin/notch-done` wraps any long command and pings the notch when it ends:
+
+```sh
+notch-done "video render" -- node render.js --spec specs/x.json   # ✅/❌ bubble + duration
+notch-done "scan done for example.com"                            # ping only
+```
+
+Install it on your `PATH` (`ln -s …/bin/notch-done ~/.local/bin/notch-done`).
+It exits with the command's own exit code, so it composes with scripts.
 
 ## Optional: let your coding agent pop bubbles
 
