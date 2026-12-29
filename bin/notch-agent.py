@@ -50,7 +50,55 @@ BACKENDS = {
     "codex": ("codex", None),
     "gpt": ("codex", None),
     "codexbot": ("codex", None),
+    # local Cyber-Frost-35B (basalt/rhyolite on 127.0.0.1:8080) — instant, offline
+    "frost": ("local", None),
+    "local": ("local", None),
+    "cyber": ("local", None),
+    "cyberfrost": ("local", None),
 }
+
+LOCAL_URL = "http://127.0.0.1:8080/v1/chat/completions"
+LOCAL_MODEL = "Cyber-Frost-35B"
+LOCAL_KEY_PATHS = ("/mnt/data/rhyolite/api.key", str(HOME / ".basalt-api-key"))
+
+
+def local_key() -> str:
+    for p in LOCAL_KEY_PATHS:
+        try:
+            k = Path(p).read_text().strip()
+            if k:
+                return k
+        except OSError:
+            continue
+    return ""
+
+
+def execute_local(prompt: str):
+    """Quick-answer backend: local Cyber-Frost via the OpenAI-compatible API."""
+    import urllib.request
+    import urllib.error
+
+    key = local_key()
+    if not key:
+        return None, "⚠ no local API key found (rhyolite/basalt not set up?)"
+    body = json.dumps({
+        "model": LOCAL_MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": 1200,
+        "temperature": 0.7,
+    }).encode()
+    req = urllib.request.Request(
+        LOCAL_URL, data=body,
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            data = json.loads(r.read())
+        return data["choices"][0]["message"]["content"].strip(), None
+    except urllib.error.URLError as e:
+        return None, f"⚠ local model unreachable (is rhyolite serving on :8080?): {e.reason}"
+    except Exception as e:
+        return None, f"⚠ local model failed: {e}"
 
 
 def norm(s: str) -> str:
@@ -139,6 +187,19 @@ def execute(backend: str, profile, prompt: str) -> int:
         sys.stdout.write(prompt)
         return 3
 
+    if backend == "local":
+        out, err = execute_local(prompt)
+        if err:
+            print(err)
+            return 1
+        try:
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            LAST_TARGET.write_text("frost\n")
+        except OSError:
+            pass
+        sys.stdout.write(out + "\n")
+        return 0
+
     if backend == "hermes":
         cmd = ["hermes"]
         if profile:
@@ -189,8 +250,15 @@ def execute(backend: str, profile, prompt: str) -> int:
 def main():
     args = sys.argv[1:]
     if not args:
-        print("⚠ usage: notch-agent [\"<prompt>\" | --target <name> \"<prompt>\"]")
+        print("⚠ usage: notch-agent [\"<prompt>\" | --target <name> \"<prompt>\" | --list]")
         return 1
+
+    if args[0] == "--list":
+        print("backends: hermes (default profile), claude, codex, opencode, frost (local Cyber-Frost-35B)")
+        print("hermes profiles:")
+        for p in profiles():
+            print(f"  - {p}")
+        return 0
 
     if args[0] == "--target":
         if len(args) < 3:
@@ -211,7 +279,7 @@ def main():
     target, rest, cand = parse_hey(text)
     if target is None:
         if re.match(r"^hey[\s,]", text, re.I):
-            print("⚠ couldn't resolve the agent after `hey` — try `hey hermes`, `hey claude`, `hey opencode`, or a profile name")
+            print("⚠ couldn't resolve the agent after `hey` — try `hey hermes`, `hey frost`, `hey claude`, `hey opencode`, or a profile name (`notch-agent --list`)")
             return 1
         # no hey prefix: not our problem (QML routes plain prompts to OpenCode)
         print("⚠ no `hey <target>` prefix found")

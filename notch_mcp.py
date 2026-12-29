@@ -69,5 +69,11 @@ def draw_toggle() -> str:
     return _ipc("draw", "toggle")
 
 
+@mcp.tool()
+def draw_clear() -> str:
+    """Wipe all annotation strokes from the draw layer."""
+    return _ipc("draw", "clear")
+
+
 if __name__ == "__main__":
     mcp.run(transport="stdio")
