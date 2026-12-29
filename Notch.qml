@@ -54,6 +54,14 @@ Item {
   property string outputText: ""
   property bool copiedFlash: false
 
+  // ---- live progress / ask buttons / history / voice ----
+  property bool progressMode: false
+  property var askButtons: []
+  property bool historyOpen: false
+  property var historyEntries: []
+  property bool dictating: false
+  readonly property string histPath: stateDir + "/history.jsonl"
+
   Timer {
     id: hideTimer
     interval: 5000
@@ -112,6 +120,9 @@ Item {
     root.outputMode = false
     root.richOutput = false
     root.settingsOpen = false
+    root.historyOpen = false
+    root.progressMode = false
+    root.askButtons = []
     root.sessionIdx = 0
     hideTimer.stop()
     richTimer.stop()
@@ -120,15 +131,94 @@ Item {
     Qt.callLater(function() { input.forceActiveFocus() })
   }
 
-  function show(text) {
+  function show(text, noLog) {
     root.outputText = String(text || "")
     var rich = root.outputText.indexOf("\n") !== -1 || root.outputText.length > 70
     root.richOutput = rich
+    root.progressMode = false
+    root.askButtons = []
+    root.historyOpen = false
     root.outputMode = true
     root.statusText = ""
     root.opened = true
+    if (!noLog) root.logHistory(root.outputText)
     if (rich) richTimer.restart()
     else hideTimer.restart()
+  }
+
+  // ---- live progress bubble (stays open until done()) ----
+  function progress(msg) {
+    root.outputText = String(msg || "")
+    root.richOutput = true
+    root.progressMode = true
+    root.askButtons = []
+    root.historyOpen = false
+    root.outputMode = true
+    root.statusText = ""
+    root.opened = true
+    hideTimer.stop()
+    richTimer.stop()
+  }
+
+  function done(msg) {
+    root.progressMode = false
+    root.show(String(msg || ""))
+  }
+
+  // ---- question card with clickable action buttons ----
+  function ask(msg, buttonsJson) {
+    root.outputText = String(msg || "")
+    root.richOutput = true
+    root.progressMode = false
+    root.historyOpen = false
+    try {
+      var arr = JSON.parse(buttonsJson || "[]")
+      root.askButtons = Array.isArray(arr) ? arr.slice(0, 3) : []
+    } catch (e) {
+      root.askButtons = []
+    }
+    root.outputMode = true
+    root.statusText = ""
+    root.opened = true
+    root.logHistory(root.outputText)
+    richTimer.restart()
+  }
+
+  function runAction(cmd) {
+    writeProc.cmd = String(cmd)
+    writeProc.running = true
+    root.close()
+  }
+
+  // ---- bubble history ----
+  function logHistory(text) {
+    var rec = JSON.stringify({ t: Math.floor(Date.now() / 1000), text: String(text) })
+    writeProc.cmd = "printf '%s\\n' " + root.shQuote(rec) + " >> " + root.shQuote(root.histPath)
+    writeProc.running = true
+  }
+
+  function openHistory() {
+    root.historyEntries = []
+    root.historyOpen = true
+    root.outputMode = false
+    root.settingsOpen = false
+    root.opened = true
+    hideTimer.stop()
+    richTimer.stop()
+    histLoadProc.running = true
+  }
+
+  // ---- voice dictation (superwhisper auto-commits into the focused input) ----
+  function toggleDictation() {
+    if (root.dictating) {
+      root.dictating = false
+      root.statusText = ""
+      dictStopProc.running = true
+    } else {
+      root.dictating = true
+      root.statusText = "🎤 listening… speak, then click ⏹"
+      dictStartProc.running = true
+    }
   }
 
   function hide() {
@@ -322,6 +412,38 @@ Item {
     function close(): void { root.close() }
     function show(msg: string): void { root.show(msg) }
     function hide(): void { root.hide() }
+    function progress(msg: string): void { root.progress(msg) }
+    function done(msg: string): void { root.done(msg) }
+    function ask(msg: string, buttons: string): void { root.ask(msg, buttons) }
+    function history(): void { root.openHistory() }
+  }
+
+  Process {
+    id: histLoadProc
+    command: ["sh", "-c", "tail -n 30 '" + root.histPath + "' 2>/dev/null"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var lines = text.split("\n")
+        var out = []
+        for (var i = lines.length - 1; i >= 0; i--) {
+          try {
+            var d = JSON.parse(lines[i])
+            if (d && d.text) out.push(d)
+          } catch (e) {}
+        }
+        root.historyEntries = out
+      }
+    }
+  }
+
+  Process {
+    id: dictStartProc
+    command: ["superwhisper", "start"]
+  }
+
+  Process {
+    id: dictStopProc
+    command: ["superwhisper", "stop"]
   }
 
   Component.onCompleted: {
@@ -361,7 +483,7 @@ Item {
         id: pill
         Layout.fillWidth: true
         Layout.preferredHeight: Style.space(54)
-        visible: !root.outputMode
+        visible: !root.outputMode && !root.historyOpen
 
         BorderSurface {
           anchors.fill: parent
@@ -393,7 +515,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: input.text === ""
                 textFormat: Text.PlainText
-                text: root.sending ? "sending…" : "Ask anything — Enter sends · 'hey hermes …' routes · Esc closes"
+                text: root.sending ? "sending…" : "Ask anything — Enter sends · 🎤 dictates · 'hey frost …' instant · Esc closes"
                 color: Util.alpha(root.foreground, 0.4)
                 font.family: Style.font.family
                 font.pixelSize: Style.font.subtitle
@@ -437,6 +559,9 @@ Item {
                   if ((event.modifiers & Qt.ControlModifier) && (event.key === Qt.Key_S || event.key === Qt.Key_s)) {
                     root.settingsOpen = true
                     event.accepted = true
+                  } else if ((event.modifiers & Qt.ControlModifier) && (event.key === Qt.Key_H || event.key === Qt.Key_h)) {
+                    root.openHistory()
+                    event.accepted = true
                   }
                 }
               }
@@ -448,6 +573,18 @@ Item {
               color: Util.alpha(root.accent, 0.8)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              text: root.dictating ? "⏹" : "🎤"
+              color: root.dictating ? Commons.Color.urgent : Util.alpha(root.accent, 0.8)
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+              MouseArea {
+                anchors.fill: parent
+                onClicked: root.toggleDictation()
+              }
             }
           }
         }
@@ -681,8 +818,8 @@ Item {
             Layout.fillWidth: true
             Text {
               textFormat: Text.PlainText
-              text: "⚡ answer"
-              color: root.accent
+              text: root.progressMode ? "⏳ working…" : "⚡ answer"
+              color: root.progressMode ? Commons.Color.urgent : root.accent
               font.family: Style.font.family
               font.pixelSize: Style.font.subtitle
               font.bold: true
@@ -732,6 +869,132 @@ Item {
               font.family: Style.font.family
               font.pixelSize: Style.font.subtitle
               wrapMode: Text.Wrap
+            }
+          }
+
+          RowLayout {
+            Layout.fillWidth: true
+            visible: root.askButtons.length > 0
+            spacing: Style.space(8)
+            Item { Layout.fillWidth: true }
+            Repeater {
+              model: root.askButtons
+              delegate: BorderSurface {
+                Layout.preferredHeight: Style.space(32)
+                Layout.preferredWidth: askBtnText.implicitWidth + Style.space(28)
+                radius: root.cornerRadius
+                color: root.background
+                borderSpec: root.borderSpec
+
+                Text {
+                  id: askBtnText
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: modelData.label
+                  color: root.accent
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                  font.bold: true
+                }
+                MouseArea {
+                  anchors.fill: parent
+                  onClicked: root.runAction(modelData.cmd)
+                }
+              }
+            }
+          }
+        }
+      }
+      // ---- bubble history card ----
+      BorderSurface {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.min(480, histCol.implicitHeight + Style.space(24))
+        visible: root.historyOpen
+        radius: root.cornerRadius
+        color: root.background
+        borderSpec: root.borderSpec
+
+        ColumnLayout {
+          id: histCol
+          anchors.fill: parent
+          anchors.margins: Style.space(12)
+          spacing: Style.space(6)
+
+          RowLayout {
+            Layout.fillWidth: true
+            Text {
+              textFormat: Text.PlainText
+              text: "bubble history — last 30"
+              color: root.accent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.subtitle
+              font.bold: true
+            }
+            Item { Layout.fillWidth: true }
+            Text {
+              textFormat: Text.PlainText
+              text: "✕"
+              color: Util.alpha(root.foreground, 0.7)
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+              MouseArea {
+                anchors.fill: parent
+                onClicked: root.close()
+              }
+            }
+          }
+
+          Flickable {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            contentHeight: histList.implicitHeight
+            clip: true
+
+            ColumnLayout {
+              id: histList
+              width: parent.width
+              spacing: Style.space(4)
+
+              Text {
+                visible: root.historyEntries.length === 0
+                textFormat: Text.PlainText
+                text: "nothing logged yet — bubbles you receive get recorded here"
+                color: Util.alpha(root.foreground, 0.5)
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+              }
+
+              Repeater {
+                model: root.historyEntries
+                delegate: RowLayout {
+                  Layout.fillWidth: true
+                  spacing: Style.space(8)
+
+                  Text {
+                    textFormat: Text.PlainText
+                    text: Qt.formatDateTime(new Date(modelData.t * 1000), "MMM d hh:mm")
+                    color: Util.alpha(root.foreground, 0.5)
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                  }
+                  Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    text: modelData.text.length > 90 ? modelData.text.slice(0, 90) + "…" : modelData.text
+                    elide: Text.ElideRight
+                    color: root.foreground
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                    MouseArea {
+                      anchors.fill: parent
+                      onClicked: {
+                        root.historyOpen = false
+                        root.show(modelData.text, true)
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         }

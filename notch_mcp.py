@@ -58,6 +58,43 @@ def notch_hide() -> str:
 
 
 @mcp.tool()
+def notch_progress(text: str) -> str:
+    """Show a LIVE progress bubble that stays on screen while a long job runs.
+
+    Call again with updated text to refresh it in place (same card, ⏳ header).
+    Finish with notch_done() — it replaces the card with the final result.
+    """
+    return _ipc("notch", "progress", text)
+
+
+@mcp.tool()
+def notch_done(text: str) -> str:
+    """Replace the live progress bubble with the final result and auto-hide.
+
+    Call this when a long job finishes; text = the result summary.
+    """
+    return _ipc("notch", "done", text)
+
+
+@mcp.tool()
+def notch_ask(question: str, options: str) -> str:
+    """Pop a question card with clickable action buttons on the user's screen.
+
+    options = JSON array of up to 3 objects: {"label": "...", "cmd": "shell command"}.
+    Clicking a button runs its shell command and closes the card. Use for
+    approvals (e.g. ARTEX gate: approve/deny), yes/no decisions, or anything
+    where a click beats typing.
+    """
+    return _ipc("notch", "ask", question, options)
+
+
+@mcp.tool()
+def notch_history() -> str:
+    """Open the bubble history view (last 30 bubbles the notch has shown)."""
+    return _ipc("notch", "history")
+
+
+@mcp.tool()
 def notch_toggle() -> str:
     """Summon or dismiss the notch prompt pill (the input overlay)."""
     return _ipc("notch", "toggle")

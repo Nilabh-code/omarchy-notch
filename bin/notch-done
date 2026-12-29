@@ -1,0 +1,48 @@
+#!/bin/sh
+# notch-done — run a long command, pop a notch bubble when it finishes.
+#
+#   notch-done "label" -- cmd args...   run cmd, ✅/❌ bubble with duration
+#   notch-done "message"                just pop a bubble (ping)
+#
+# examples:
+#   notch-done "video render" -- node render.js --spec specs/x.json
+#   notch-done "recall scan example.com" -- recall scan example.com
+#   notch-done "scan done for example.com"        # ping only
+#
+# exit code: the command's own exit code in run mode.
+
+set -u
+
+if [ $# -lt 1 ]; then
+  echo 'usage: notch-done "label" -- cmd args...   |   notch-done "message"' >&2
+  exit 1
+fi
+
+LABEL="$1"
+shift
+
+if [ "${1:-}" = "--" ]; then
+  shift
+  if [ $# -eq 0 ]; then
+    echo 'usage: notch-done "label" -- cmd args...' >&2
+    exit 1
+  fi
+  start=$(date +%s)
+  "$@"
+  code=$?
+  end=$(date +%s)
+  dur=$((end - start))
+  if [ "$dur" -ge 60 ]; then
+    timestr="$((dur / 60))m$((dur % 60))s"
+  else
+    timestr="${dur}s"
+  fi
+  if [ "$code" -eq 0 ]; then
+    omarchy-shell notch show "✅ ${LABEL} finished in ${timestr}"
+  else
+    omarchy-shell notch show "❌ ${LABEL} failed after ${timestr} (exit ${code})"
+  fi
+  exit "$code"
+else
+  omarchy-shell notch show "📣 ${LABEL}"
+fi
