@@ -34,6 +34,7 @@ prompt starting with `hey` is handed to it instead of the OpenCode session:
 | `hey design 3d bot <prompt>` | runs the `design3d` Hermes profile (suffixes like `bot`/`agent`/`ai` are stripped; spaces in profile names are fine) |
 | `hey claude <prompt>` | runs `claude -p` |
 | `hey codex <prompt>` | runs `codex exec` |
+| `hey frost <prompt>` | **instant local answer** — Cyber-Frost-35B via basalt/rhyolite on `127.0.0.1:8080` (no cloud, ~0.5s; needs the server running) |
 | `hey opencode <prompt>` | hands the prompt to the OpenCode session (the normal flow) |
 | `hey <agent>` (nothing else) | **pins** that agent — every following prompt goes to it until you pin another (or `hey opencode`) |
 
